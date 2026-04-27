@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>כדור האתגר - גרסה יציבה</title>
+    <style>
+        body { text-align: center; background: #1a1a1a; color: white; font-family: Arial, sans-serif; margin: 0; overflow: hidden; touch-action: none; -webkit-user-select: none; }
+        canvas { background: #111; display: block; margin: 0 auto; }
+        .overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 200; }
+        .hidden { display: none !important; }
+        .menu-box { background: #333; padding: 20px; border-radius: 20px; border: 3px solid gold; width: 90%; max-width: 400px; }
+        .level-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 15px 0; max-height: 200px; overflow-y: auto; padding: 5px; background: #222; }
+        .lvl-btn { padding: 12px 5px; background: #444; border: none; color: white; border-radius: 5px; font-weight: bold; cursor: pointer; }
+        .lvl-btn.unlocked { background: #4CAF50; border: 1px solid white; }
+        button.main-btn { padding: 10px 20px; font-size: 18px; background: #2196F3; color: white; border: none; border-radius: 10px; cursor: pointer; }
+
+        #mobileControls {
+            position: fixed; bottom: 20px; left: 0; width: 100%;
+            display: flex; justify-content: space-between; padding: 0 20px;
+            box-sizing: border-box; z-index: 500; pointer-events: none;
+        }
+        .control-group { display: flex; gap: 15px; pointer-events: auto; }
+        .btn-touch {
+            width: 70px; height: 70px; background: rgba(255,255,255,0.2);
+            border: 3px solid rgba(255,255,255,0.5); border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 30px; color: white; -webkit-tap-highlight-color: transparent; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="homeScreen" class="overlay">
+        <div class="menu-box">
+            <h1>כדור האתגר</h1>
+            <div style="color:gold; font-size:20px; margin-bottom:10px;">כסף: <span id="homeMoney">0</span> $</div>
+            <div id="levelGrid" class="level-grid"></div>
+            <button class="main-btn" onclick="alert('החנות תפתח בקרוב!')" style="background:#e91e63">חנות</button>
+        </div>
+    </div>
+
+    <div id="gameUI" style="position:fixed; top:10px; width:100%; text-align:center; display:none; z-index:100; pointer-events:none;">
+        <div style="background:rgba(0,0,0,0.6); padding:5px 15px; border-radius:20px;">
+            שלב <span id="currentLvlDisplay">1</span> | <span id="gameMoney">0</span> $
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="mobileControls" class="hidden">
+        <div class="control-group">
+            <div class="btn-touch" onmousedown="moveLeft(true)" onmouseup="moveLeft(false)" ontouchstart="moveLeft(true)" ontouchend="moveLeft(false)">⬅️</div>
+            <div class="btn-touch" onmousedown="moveRight(true)" onmouseup="moveRight(false)" ontouchstart="moveRight(true)" ontouchend="moveRight(false)">➡️</div>
+        </div>
+        <div class="control-group">
+            <div class="btn-touch" style="background:rgba(33,150,243,0.5)" onmousedown="doJump()" ontouchstart="doJump()">⬆️</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        let gameData = JSON.parse(localStorage.getItem('ballGameV9')) || { money: 0, unlocked: 1 };
+        let gameState = "HOME", currentLvl = 1;
+        let player = { x: 50, y: 0, r: 15, dx: 0, dy: 0, jumps: 0, speed: 6 };
+        let platforms = [], coins = [], cannons = [], bullets = [], spikes = [], exit = {x:0, y:0};
+        let moveL = false, moveR = false;
+
+        window.addEventListener("keydown", e => {
+            if (e.code === "ArrowLeft") moveL = true;
+            if (e.code === "ArrowRight") moveR = true;
+            if ((e.code === "ArrowUp" || e.code === "Space")) doJump();
+        });
+        window.addEventListener("keyup", e => {
+            if (e.code === "ArrowLeft") moveL = false;
+            if (e.code === "ArrowRight") moveR = false;
+        });
+
+        function save() {
+            localStorage.setItem('ballGameV9', JSON.stringify(gameData));
+            document.getElementById("homeMoney").innerText = gameData.money;
+            document.getElementById("gameMoney").innerText = gameData.money;
+        }
+
+        function moveLeft(val) { moveL = val; }
+        function moveRight(val) { moveR = val; }
+        function doJump() {
+            if (gameState === "PLAYING" && player.jumps < 2) {
+                player.dy = -13;
+                player.jumps++;
+            }
+        }
+
+        function updateLevelGrid() {
+            const grid = document.getElementById("levelGrid");
+            grid.innerHTML = "";
+            for (let i = 1; i <= 50; i++) {
+                const btn = document.createElement("div");
+                btn.className = "lvl-btn " + (i <= gameData.unlocked ? "unlocked" : "locked");
+                btn.innerText = i;
+                if (i <= gameData.unlocked) btn.onclick = () => startLevel(i);
+                grid.appendChild(btn);
+            }
+        }
+
+        function startLevel(n) {
+            currentLvl = n;
+            gameState = "PLAYING";
+            document.getElementById("homeScreen").classList.add("hidden");
+            document.getElementById("gameUI").style.display = "block";
+            document.getElementById("mobileControls").classList.remove("hidden");
+            buildLevel(n);
+        }
+
+        function buildLevel(n) {
+            player.x = 80; player.y = canvas.height - 150; player.dy = 0; player.dx = 0; player.jumps = 0;
+            platforms = []; coins = []; cannons = []; bullets = []; spikes = [];
+            
+            if (n === 1) {
+                // שלב 1: פלטפורמה אחת ארוכה מאוד בלי בורות
+                platforms.push({ x: 0, y: canvas.height - 50, w: 2000, h: 50 });
+                for(let j=1; j<10; j++) coins.push({ x: j*150, y: canvas.height - 80, collected: false });
+                exit = { x: 1800, y: canvas.height - 100 };
+            } else {
+                // שלבים אחרים: פלטפורמות קופצות
+                platforms.push({ x: 0, y: canvas.height - 50, w: 300, h: 50 });
+                for (let i = 1; i < 15; i++) {
+                    let x = i * 350;
+                    let y = canvas.height - 120 - (Math.random() * 200);
+                    let w = 200;
+                    platforms.push({ x, y, w, h: 25 });
+                    if (n >= 2 && i % 4 === 0) cannons.push({ x: x + 20, y: y - 30, lastShot: Date.now() });
+                    if (n >= 4 && i % 3 === 0) spikes.push({ x: x + 100, y: y - 10, w: 40 });
+                    if (Math.random() > 0.4) coins.push({ x: x + 150, y: y - 45, collected: false });
+                }
+                exit = { x: 5500, y: canvas.height - 120 };
+                platforms.push({ x: 5400, y: canvas.height - 80, w: 250, h: 80 });
+            }
+            document.getElementById("currentLvlDisplay").innerText = n;
+        }
+
+        function update() {
+            if (gameState !== "PLAYING") return;
+
+            if (moveL) player.dx = -player.speed;
+            else if (moveR) player.dx = player.speed;
+            else player.dx *= 0.8;
+
+            player.x += player.dx;
+            player.dy += 0.7;
+            player.y += player.dy;
+
+            platforms.forEach(p => {
+                if (player.x + player.r > p.x && player.x - player.r < p.x + p.w &&
+                    player.y + player.r > p.y && player.y + player.r < p.y + p.h + player.dy) {
+                    player.dy = 0; player.y = p.y - player.r; player.jumps = 0;
+                }
+            });
+
+            spikes.forEach(s => {
+                if (player.x > s.x && player.x < s.x + s.w && player.y + player.r > s.y) resetPlayer();
+            });
+
+            cannons.forEach(c => {
+                if (Date.now() - c.lastShot > 2500) {
+                    bullets.push({ x: c.x, y: c.y + 10, dx: -5 });
+                    c.lastShot = Date.now();
+                }
+            });
+
+            bullets.forEach((b, i) => {
+                b.x += b.dx;
+                if (Math.hypot(player.x - b.x, player.y - b.y) < player.r + 8) resetPlayer();
+                if (b.x < player.x - 1000) bullets.splice(i, 1);
+            });
+
+            coins.forEach(c => {
+                if (!c.collected && Math.hypot(player.x - c.x, player.y - c.y) < 25) {
+                    c.collected = true; gameData.money++; save();
+                }
+            });
+
+            if (Math.hypot(player.x - exit.x, player.y - exit.y) < 50) win();
+            if (player.y > canvas.height + 200) resetPlayer();
+        }
+
+        function resetPlayer() {
+            player.x = 80; player.y = canvas.height - 150; player.dy = 0; bullets = [];
+        }
+
+        function win() {
+            if (currentLvl === gameData.unlocked) gameData.unlocked++;
+            save(); gameState = "HOME";
+            document.getElementById("homeScreen").classList.remove("hidden");
+            document.getElementById("mobileControls").classList.add("hidden");
+            document.getElementById("gameUI").style.display = "none";
+            updateLevelGrid();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (gameState === "PLAYING") {
+                ctx.save();
+                ctx.translate(-player.x + canvas.width / 4, 0);
+
+                ctx.fillStyle = "#555";
+                platforms.forEach(p => ctx.fillRect(p.x, p.y, p.w, p.h));
+
+                ctx.fillStyle = "red";
+                spikes.forEach(s => {
+                    for(let j=0; j<s.w; j+=10) {
+                        ctx.beginPath(); ctx.moveTo(s.x + j, s.y + 10); ctx.lineTo(s.x + j + 5, s.y - 10); ctx.lineTo(s.x + j + 10, s.y + 10); ctx.fill();
+                    }
+                });
+
+                ctx.fillStyle = "#00ff00"; 
+                cannons.forEach(c => {
+                    ctx.fillRect(c.x, c.y, 40, 30);
+                    ctx.fillStyle = "black"; ctx.fillRect(c.x - 15, c.y + 10, 20, 10); ctx.fillStyle = "#00ff00";
+                });
+
+                ctx.fillStyle = "orange";
+                bullets.forEach(b => { ctx.beginPath(); ctx.arc(b.x, b.y, 8, 0, 7); ctx.fill(); });
+
+                ctx.fillStyle = "gold";
+                coins.forEach(c => { if(!c.collected){ ctx.beginPath(); ctx.arc(c.x, c.y, 10, 0, 7); ctx.fill(); }});
+
+                ctx.fillStyle = "cyan";
+                ctx.beginPath(); ctx.arc(exit.x, exit.y, 35, 0, 7); ctx.fill();
+
+                ctx.fillStyle = "blue";
+                ctx.beginPath(); ctx.arc(player.x, player.y, player.r, 0, 7); ctx.fill();
+                ctx.strokeStyle = "white"; ctx.stroke();
+
+                ctx.restore();
+                update();
+            }
+            requestAnimationFrame(draw);
+        }
+
+        updateLevelGrid();
+        save();
+        draw();
+    </script>
+</body>
+</html>
